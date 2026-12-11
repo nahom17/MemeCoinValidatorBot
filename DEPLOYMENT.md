@@ -1,6 +1,6 @@
 # Deployment
 
-Keep paper trading enabled while validating a deployment. This repair does not deploy a service or enable real trading.
+Keep paper trading enabled while validating a deployment. The GitHub Actions workflow deploys after tests pass on a push to `master`; opening a pull request runs tests without deploying.
 
 ## Local supervised processes
 
@@ -26,6 +26,46 @@ The Procfile defines a web process and a worker process. Explicitly enable one w
 On Railway or similar platforms, use `python deploy.py` for one combined service, or configure two services with the commands above. Give the worker and web ingress access to the same durable state volume if using the SQLite webhook queue. Two isolated service filesystems cannot share that queue automatically.
 
 If your platform cannot share a writable volume between services, use the combined process model on one volume or replace SQLite ingress with an external durable queue. Do not assume that container-local databases are persistent.
+
+## Railway deployment from GitHub Actions
+
+The workflow in `.github/workflows/python-app.yml` installs Node.js 22 and the official `@railway/cli` package, pinned to version `5.80.5`. The unscoped npm package `railway` is not the official CLI. The workflow checks `railway --version` before deployment.
+
+### Configure the deployment secret
+
+1. Open the existing bot project in the [Railway dashboard](https://railway.com/dashboard).
+2. In that project's **Settings > Tokens**, create a project token for the environment you intend to deploy to. Use a descriptive name such as `github-actions-memecoin-bot`.
+3. Open the repository's [Actions secrets settings](https://github.com/nahom17/MemeCoinValidatorBot/settings/secrets/actions).
+4. Choose **New repository secret**. Set the name to `RAILWAY_TOKEN` and paste the Railway project token into the secret value field. Save it there, not in chat, Git, `.env.example`, or a workflow file.
+5. Confirm `RAILWAY_TOKEN` appears in the repository secrets list. GitHub hides the saved value.
+
+Use a **project token**, scoped to the intended project environment. Railway account/workspace API tokens use `RAILWAY_API_TOKEN` and are not interchangeable with `RAILWAY_TOKEN`. See Railway's [CLI authentication](https://docs.railway.com/cli) and [project-token documentation](https://docs.railway.com/integrations/api#project-token).
+
+A repository Actions secret is separate from Railway service variables. The CLI needs `RAILWAY_TOKEN` in the GitHub runner; the deployed app does not need this deployment token. Keep the app's RPC and ingress credentials in Railway service variables.
+
+### Deployment behavior
+
+After the workflow repair is merged into `master`, both Python test jobs must pass before the deploy job starts. Deployment targets the existing service `memecoin-bot`:
+
+```bash
+railway up --service memecoin-bot --ci
+```
+
+The project token selects the project and environment, so interactive `railway login` or `railway link` is unnecessary. Confirm the selected environment contains a service named `memecoin-bot`; change the workflow's service argument if the actual service name differs.
+
+The deploy job fails with an explicit error if `RAILWAY_TOKEN` is empty. Deploy jobs are serialized, and an in-progress deployment is not canceled by a newer push. GitHub can replace pending runs and does not guarantee deployment order; this is not a first-in-first-out queue. Each deploy job has a 20-minute timeout.
+
+`--ci` streams build logs and exits when the build completes. Check the Railway deployment status and worker logs afterward; a successful build alone does not establish application readiness. See [Railway's deployment guide](https://docs.railway.com/cli/deploying).
+
+Keep `TRADING_MODE=paper` and `ENABLE_LIVE_TRADING=false` in the Railway service while checking startup. Runner test variables do not set Railway service variables. For a combined service, use the Dockerfile entrypoint or `python deploy.py` as the start command, and attach persistent storage for the state database and webhook queue.
+
+### Troubleshooting
+
+- **`railway: command not found`:** confirm the workflow installs `@railway/cli`, not `railway`, and that its version check succeeds.
+- **Missing `RAILWAY_TOKEN`:** create the repository Actions secret with exactly that name. The deploy job has no GitHub environment binding, so an environment-only GitHub secret is not available to it.
+- **Authentication rejected:** replace the Actions secret with a valid Railway project token for the intended project environment. A secret's presence alone does not validate the credential.
+- **Service not found:** confirm the token's environment contains `memecoin-bot`.
+- **Build passes but startup fails:** inspect Railway runtime logs, required service variables, start command, and persistent volume paths.
 
 ## Docker
 
