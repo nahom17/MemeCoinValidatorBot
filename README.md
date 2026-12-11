@@ -111,6 +111,8 @@ The validator currently rejects mutable non-token pool state and account-creatio
 
 The first planned PumpSwap adapter route is defined in [PUMPSWAP_ROUTE.md](PUMPSWAP_ROUTE.md): one explicit SOL-quoted pool, ordinary SPL tokens, `buy_exact_quote_in_v2` and `sell_v2`, excluding cashback and Mayhem pools. `bot/pumpswap_route.py` provides a pure metadata-compatibility selector and fixed route constants only. It does not verify chain evidence or build, sign or send swaps, and it is not connected to live execution. Paper defaults and the existing live gates remain unchanged.
 
+`bot/pumpswap_builder.py` now builds canonical unsigned v2 transactions and signs them with an explicitly supplied local key. It includes wallet ATA setup, SOL wrapping, optional WSOL unwrapping, integer input/compute-fee caps and tamper rejection by canonical rebuilding. See [PUMPSWAP_BUILDING.md](PUMPSWAP_BUILDING.md) for the API and offline tests. This separate module has no broadcast API and is not wired into `run.py`; on-chain evidence, quotes, simulation and durable recovery remain required before funded use.
+
 Use a dedicated wallet. Do not manually transfer holdings or change the wallet while the worker is running. Restart checks can mark mismatched holdings as unresolved. A full-balance sell is intended to sell all holdings of that mint in the dedicated wallet.
 
 ## Deployment

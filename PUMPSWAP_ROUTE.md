@@ -2,7 +2,7 @@
 
 The first adapter route is `pumpswap-sol-spl-v2`: one explicitly selected PumpSwap pool, with a memecoin as the base asset and wrapped SOL as the quote asset. Both mints must use the ordinary SPL Token program. Cashback and Mayhem pools are excluded from this first implementation.
 
-**Status: route contract implemented; live swap execution not implemented.** `bot/pumpswap_route.py` defines constants and a pure metadata-compatibility selector. It is not connected to the worker's live execution path. It makes no network requests, builds no transactions and uses no wallet. Existing paper defaults and live validation gates are unchanged.
+**Status: route contract and offline building/local signing implemented; live-worker swap execution not integrated.** `bot/pumpswap_route.py` remains a pure metadata-compatibility selector with no network or wallet operations. The separate `bot/pumpswap_builder.py` builds and signs the fixed transaction format without broadcasting; see [PUMPSWAP_BUILDING.md](PUMPSWAP_BUILDING.md). Existing paper defaults and live validation gates are unchanged.
 
 ## Route boundaries
 
@@ -20,11 +20,11 @@ The first adapter route is `pumpswap-sol-spl-v2`: one explicitly selected PumpSw
 | Address lookup tables | Excluded initially; use static account keys |
 | Pool flags | Both `is_cashback_coin` and `is_mayhem_mode` must be explicitly `false` |
 
-The v2 buy spends the specified quote amount, including protocol trade fees, with an encoded minimum token output. The v2 sell spends the specified raw token amount, with an encoded minimum quote output after protocol trade fees. Network fees and account rent are separate wallet costs. These are the protocol semantics; constructing and checking these integer bounds belongs to a later implementation step. [1]
+The v2 buy spends the specified quote amount, including protocol trade fees, with an encoded minimum token output. The v2 sell spends the specified raw token amount, with an encoded minimum quote output after protocol trade fees. Network fees and account rent are separate wallet costs. The builder encodes positive integer bounds and applies caller-retained input caps; verified quote derivation and complete wallet-cost validation remain later work. [1]
 
 ## Ordered swap accounts
 
-The official v2 swap uses these accounts in order. These are account roles, not verified addresses; the builder and transaction validator still need to resolve and check them. [1]
+The official v2 swap uses these accounts in order. The builder derives the account addresses and uses the official privileges; an on-chain decoder and transaction validator still need to verify the actual accounts and state. [1]
 
 1. `pool`
 2. `user`
@@ -62,7 +62,7 @@ An eligible route is not a guarantee against a rug or a price crash. Mint-author
 
 ## Work before a live swap
 
-Next, implement and verify the on-chain pool/mint decoder, migration discovery and size-specific quotes. Then implement the exact v2 builder, permitted account setup/cleanup, instruction validation, simulation, wallet-cost accounting and durable submission recovery. Add a broadcast-disabled mainnet simulation path before a supervised funded trial.
+The exact v2 builder, wallet ATA setup, SOL wrapping, optional WSOL cleanup and explicit local signer are now implemented separately. Next, verify the on-chain pool/mint/accounts, add migration discovery and size-specific quotes, and implement chain-aware instruction validation, simulation, wallet-cost accounting and durable submission recovery. Add a broadcast-disabled mainnet simulation path before a supervised funded trial.
 
 Keep `TRADING_MODE=paper` and `ENABLE_LIVE_TRADING=false` while those components are unfinished. Adding the PumpSwap program to the allowlist alone still cannot pass the existing custom-program validator.
 
