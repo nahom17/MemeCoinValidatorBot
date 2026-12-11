@@ -109,6 +109,8 @@ Eligibility currently supports verified standard SPL mints and indexed SOL-quote
 
 The validator currently rejects mutable non-token pool state and account-creation/closure instructions. Many normal live PumpPortal routes consequently remain unsupported. Treat this release as a corrected paper-trading foundation; extend and test protocol-specific validation before funded use.
 
+The first planned PumpSwap adapter route is defined in [PUMPSWAP_ROUTE.md](PUMPSWAP_ROUTE.md): one explicit SOL-quoted pool, ordinary SPL tokens, `buy_exact_quote_in_v2` and `sell_v2`, excluding cashback and Mayhem pools. `bot/pumpswap_route.py` provides a pure metadata-compatibility selector and fixed route constants only. It does not verify chain evidence or build, sign or send swaps, and it is not connected to live execution. Paper defaults and the existing live gates remain unchanged.
+
 Use a dedicated wallet. Do not manually transfer holdings or change the wallet while the worker is running. Restart checks can mark mismatched holdings as unresolved. A full-balance sell is intended to sell all holdings of that mint in the dedicated wallet.
 
 ## Deployment
