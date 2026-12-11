@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: [3.11]
+        python-version: ["3.11", "3.12"]
     steps:
     - uses: actions/checkout@v4
     - name: Set up Python ${{ matrix.python-version }}
@@ -21,11 +21,18 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install pytest
-    - name: Run tests
+        pip install -r requirements.txt -r requirements-dev.txt
+        pip check
+    - name: Run offline regression tests
+      env:
+        TRADING_MODE: paper
+        ENABLE_LIVE_TRADING: "false"
       run: |
-        pytest tests/
+        python -m pytest tests/ -v -W error
+    - name: Check fatal Python errors
+      run: |
+        ruff check --select E9,F63,F7,F82 bot dashboard webhook utils run.py deploy.py wsgi.py helius_listener.py
+        python -m compileall -q bot dashboard webhook utils run.py deploy.py wsgi.py helius_listener.py
 
   deploy:
     needs: build

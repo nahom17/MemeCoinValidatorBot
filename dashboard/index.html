@@ -1,80 +1,101 @@
-
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Memecoin Bot Dashboard</title>
     <style>
         body { font-family: Arial; margin: 20px; background: #111; color: #eee; }
         h1 { color: #0f0; }
-        canvas { background: #222; margin-top: 20px; border-radius: 8px; padding: 10px; }
+        canvas { background: #222; margin-top: 20px; border-radius: 8px; padding: 10px; max-width: 100%; }
+        #status { color: #bbb; }
     </style>
 </head>
 <body>
     <h1>Memecoin Bot Graph Dashboard</h1>
+    <p id="status" role="status" aria-live="polite">Loading dashboard data…</p>
+    <p>This dashboard reports stored positions, not trading-process health.</p>
     <p><strong>Wallet Usage Chart</strong></p>
     <canvas id="walletChart" width="400" height="200"></canvas>
 
     <p><strong>Trades vs MEV Flags</strong></p>
     <canvas id="activityChart" width="400" height="200"></canvas>
 
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <script>
+        let walletChart;
+        let activityChart;
+        let refreshing = false;
+        const statusElement = document.getElementById('status');
+
+        async function fetchList(url) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            try {
+                const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+                if (!response.ok) throw new Error('Data unavailable');
+                const data = await response.json();
+                if (!Array.isArray(data) || !data.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))) {
+                    throw new Error('Unexpected data format');
+                }
+                return data;
+            } finally {
+                clearTimeout(timeout);
+            }
+        }
+
         async function fetchChartData() {
-            const tradeRes = await fetch('/logs/trades');
-            const flagRes = await fetch('/logs/mev');
-            const trades = await tradeRes.json();
-            const flags = await flagRes.json();
+            if (refreshing) return;
+            refreshing = true;
+            try {
+                if (typeof Chart === 'undefined') throw new Error('Chart library unavailable');
+                const [trades, flags] = await Promise.all([fetchList('/logs/trades'), fetchList('/logs/mev')]);
+                const walletMap = new Map();
+                trades.forEach(trade => {
+                    const wallet = typeof trade.wallet === 'string' ? trade.wallet : 'not recorded';
+                    walletMap.set(wallet, (walletMap.get(wallet) || 0) + 1);
+                });
+                const walletLabels = Array.from(walletMap.keys());
+                const walletCounts = Array.from(walletMap.values());
+                if (!walletChart) {
+                    walletChart = new Chart(document.getElementById('walletChart'), {
+                        type: 'bar',
+                        data: { labels: [], datasets: [{ label: 'Stored Positions by Wallet', data: [], backgroundColor: 'rgba(0,255,0,0.6)' }] },
+                        options: { scales: { y: { beginAtZero: true } } }
+                    });
+                }
+                walletChart.data.labels = walletLabels;
+                walletChart.data.datasets[0].data = walletCounts;
+                walletChart.update('none');
 
-            const walletMap = {};
-            trades.forEach(t => {
-                const w = t.wallet || "unknown";
-                walletMap[w] = (walletMap[w] || 0) + 1;
-            });
-
-            const walletLabels = Object.keys(walletMap);
-            const walletCounts = Object.values(walletMap);
-
-            const ctx1 = document.getElementById('walletChart').getContext('2d');
-            new Chart(ctx1, {
-                type: 'bar',
-                data: {
-                    labels: walletLabels,
-                    datasets: [{
-                        label: 'Wallet Usage',
-                        data: walletCounts,
-                        backgroundColor: 'rgba(0,255,0,0.6)'
-                    }]
-                },
-                options: { scales: { y: { beginAtZero: true } } }
-            });
-
-            const ctx2 = document.getElementById('activityChart').getContext('2d');
-            new Chart(ctx2, {
-                type: 'line',
-                data: {
-                    labels: [...Array(trades.length).keys()],
-                    datasets: [
-                        {
-                            label: 'Trades',
-                            data: trades.map((_, i) => i + 1),
-                            borderColor: 'lime',
-                            borderWidth: 2,
-                            fill: false
+                if (!activityChart) {
+                    activityChart = new Chart(document.getElementById('activityChart'), {
+                        type: 'line',
+                        data: {
+                            labels: [],
+                            datasets: [
+                                { label: 'Stored Positions', data: [], borderColor: 'lime', borderWidth: 2, fill: false },
+                                { label: 'MEV Flags', data: [], borderColor: 'red', borderWidth: 2, fill: false }
+                            ]
                         },
-                        {
-                            label: 'MEV Flags',
-                            data: flags.map((_, i) => i + 1),
-                            borderColor: 'red',
-                            borderWidth: 2,
-                            fill: false
-                        }
-                    ]
-                },
-                options: { scales: { y: { beginAtZero: true } } }
-            });
+                        options: { scales: { y: { beginAtZero: true } } }
+                    });
+                }
+                activityChart.data.labels = Array.from({ length: Math.max(trades.length, flags.length) }, (_, i) => i + 1);
+                activityChart.data.datasets[0].data = trades.map((_, i) => i + 1);
+                activityChart.data.datasets[1].data = flags.map((_, i) => i + 1);
+                activityChart.update('none');
+                statusElement.textContent = 'Data refreshed. Trading-process health is not monitored here.';
+            } catch (error) {
+                // Do not insert server-controlled response content into the DOM.
+                statusElement.textContent = 'Dashboard data unavailable. Any displayed charts may be stale; retrying shortly.';
+            } finally {
+                refreshing = false;
+            }
         }
 
         fetchChartData();
+        setInterval(fetchChartData, 15000);
     </script>
 </body>
 </html>

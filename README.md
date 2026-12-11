@@ -1,212 +1,98 @@
-# PumpFun Memecoin Trading Bot
+# PumpFun memecoin detector and paper-trading bot
 
-A real-time automated trading bot for PumpFun memecoins that monitors new token launches and executes trades based on safety checks and profit targets.
+This bot receives PumpPortal creation events, evaluates trading eligibility, records positions in SQLite, and monitors exits. **Paper trading is the default.** Paper fills do not request, sign, or broadcast real transactions.
 
-## Features
+Live trading is an explicit opt-in and rejects unsupported or unverifiable transactions. No strategy can guarantee detecting a dump before it happens. Read [FIXES.md](FIXES.md) before considering live operation.
 
-- 🔍 **Real-time token detection** via PumpFun WebSocket
-- 🛡️ **Safety checks** for liquidity, mint authority, freeze authority, and burn status
-- 💰 **Automated buying** using Jupiter DEX aggregator
-- 📊 **Price monitoring** with real-time profit/loss tracking
-- 🎯 **Smart selling** with configurable profit targets and stop-loss
-- 📱 **Telegram alerts** for trade notifications
-- 🖥️ **Web dashboard** for monitoring trades
+## Install and test
 
-## Setup
-
-### 1. Install Dependencies
+Use Python 3.11 or 3.12 and an isolated virtual environment:
 
 ```bash
-pip install -r requirements.txt
+python -m venv .venv
+# Linux/macOS
+source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt -r requirements-dev.txt
+cp .env.example .env
+python -m pytest tests/ -v
 ```
 
-### 2. Environment Configuration
+Run `tests/`, not bare pytest over the repository root. Some legacy root `test_trade*.py` files are manual trading utilities, not unit tests. The unit suite blocks real network calls and uses temporary databases.
 
-Create a `.env` file in the root directory:
+## Run in paper mode
+
+The environment template contains:
 
 ```env
-# Solana Wallet (Required)
-PRIVATE_KEY=your_base58_private_key_here
-
-# RPC Endpoint (Required)
-RPC_URL=https://api.mainnet-beta.solana.com
-
-# Telegram Bot (Required for alerts)
-TELEGRAM_BOT_TOKEN=your_telegram_bot_token
-TELEGRAM_CHAT_ID=your_chat_id
-
-# Optional: Custom RPC (for better performance)
-# RPC_URL=https://your-custom-rpc-endpoint.com
+TRADING_MODE=paper
+ENABLE_LIVE_TRADING=false
 ```
 
-### 3. Get Your Private Key
-
-**⚠️ IMPORTANT: Never share your private key!**
-
-1. Export your private key from your wallet (Phantom, Solflare, etc.)
-2. Make sure you have SOL for trading (recommend at least 0.1 SOL for testing)
-
-### 4. Setup Telegram Bot (Optional)
-
-1. Create a bot with @BotFather on Telegram
-2. Get your chat ID by messaging @userinfobot
-3. Add the bot token and chat ID to your `.env` file
-
-## Usage
-
-### Local Development
+Run the combined supervised worker and web server:
 
 ```bash
-# Start the bot with web dashboard
-python run.py
-
-# Or use the deployment script
 python deploy.py
 ```
 
-The bot will:
-1. Connect to PumpFun WebSocket
-2. Monitor for new token launches
-3. Perform safety checks on each token
-4. Execute buy orders for safe tokens
-5. Monitor prices and sell based on profit/loss targets
+Or run only the worker:
 
-### Web Dashboard
-
-Access the dashboard at `http://localhost:8080` to monitor:
-- Real-time trading data
-- MEV alerts and flags
-- Bot status monitoring
-- Profit/Loss tracking
-- Active token monitoring
-
-### Live Hosting Deployment
-
-For 24/7 operation, deploy to hosting platforms:
-
-#### Quick Deploy to Railway (Recommended)
-1. Push your code to GitHub
-2. Connect repository to [Railway](https://railway.app)
-3. Set environment variables in Railway dashboard
-4. Deploy automatically
-
-#### Deploy to Hostinger
-1. Upload files to your hosting directory
-2. Set Python entry point to `wsgi.py`
-3. Install dependencies: `pip install -r requirements.txt`
-4. Configure environment variables
-
-#### Deploy to Heroku
 ```bash
-heroku create your-memecoin-bot
-heroku config:set SECRET_KEY=your-secret-key
-git push heroku main
+python run.py
 ```
 
-**📖 See [DEPLOYMENT.md](DEPLOYMENT.md) for detailed hosting instructions**
+The dashboard is available at `http://localhost:8080` when the web server is running. Set `PORT` to change its port. `/health` reports web-process health; it must not be interpreted as proof of a connected feed or a confirmed trade.
 
-### Test Deployment Locally
-```bash
-python test_deployment.py
-```
+`/health/worker` checks whether the supervised worker has a fresh healthy heartbeat. It does not claim feed connectivity or execution readiness. Missing or stale worker state returns HTTP 503.
 
-## Trading Strategy
+Paper trading still reads public market data and RPC state. It needs no wallet private key. Brand-new creation events can provide a paper-only virtual-reserve price estimate. Those estimates are not real liquidity, executable quotes, or proof a token is safe. A missing fresh exit price retains the position rather than fabricating a sale.
 
-### Buy Conditions
-- ✅ Token passes all safety checks
-- ✅ Sufficient liquidity (>1 SOL)
-- ✅ Mint authority renounced
-- ✅ Freeze authority disabled
-- ✅ Tokens burned
-- ✅ Reasonable supply size
+## Architecture
 
-### Sell Conditions
-- 💰 **Take Profit**: 100% profit
-- 🔻 **Stop Loss**: 30% loss
-- ⏰ **Time-based**: Sell after 24 hours if no significant profit
-
-## Safety Features
-
-- **Risk Management**: Only trades tokens that pass comprehensive safety checks
-- **Slippage Protection**: Uses Jupiter DEX with 1% slippage tolerance
-- **Error Handling**: Automatic reconnection on WebSocket disconnects
-- **Price Validation**: Real-time price fetching from PumpFun API
+| Component | Responsibility |
+|---|---|
+| `bot/scanner.py` | One reconnecting subscription and bounded event processing; no direct purchases. |
+| `bot/scheduler.py` | Eligibility, durable buy reservations, confirmation reconciliation, and exits. |
+| `bot/storage.py` | SQLite positions, duplicate/exposure limits, and leased webhook events. |
+| `bot/trader.py` | One amount/denomination contract, paper fills, and gated live execution. |
+| `bot/risk.py` | Chain mint evidence and configured eligibility checks; unavailable evidence fails closed. |
+| `bot/price_tracker.py` | SOL-denominated market snapshots with bounded requests and short caching. |
+| `bot/runtime.py` | Single-worker supervision and shutdown. |
+| `dashboard/app.py` | Dashboard and read-only data endpoints; never starts a trading engine. |
+| `webhook/helius_webhook.py` | Authenticated durable ingress; never trades inside a web process. |
 
 ## Configuration
 
-### Trading Parameters
+`bot/config.py` loads this repository's `.env` and `config.json`. Environment variables override JSON values. Invalid settings fail validation.
 
-Edit `bot/scheduler.py` to modify:
-- Buy amount per trade (default: 0.01 SOL)
-- Profit targets
-- Stop-loss percentages
-- Monitoring intervals
+Default buy size is `0.01` SOL. `slippage_pct` is expressed in percent; exit thresholds such as `stop_loss_pct` are fractions. The default stop loss is `0.3`, or 30%. The trailing stop is `0.2`, or 20% below the recorded peak. `take_profit_pct=1.0` means a 100% gain.
 
-### Risk Settings
+Set `STATE_DB_PATH` and `WEBHOOK_QUEUE_PATH` to a writable persistent volume for deployment. Positions are separated by mode and mint. Do not delete runtime state while positions or uncertain transactions exist. Legacy `db/trades.db` dashboard snapshots are not imported as real holdings.
 
-Edit `bot/risk.py` to adjust:
-- Minimum liquidity requirements
-- Supply size limits
-- Additional safety checks
+Optional Telegram alerts require `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Without these values, notifications are disabled. No key or RPC credential is printed by the new trading flow.
 
-## Monitoring
+## Webhook ingress
 
-### Logs
-The bot provides detailed logging:
-- 🚀 New token detection
-- 🔍 Safety check results
-- 💰 Buy/sell transactions
-- 📊 Price updates
-- ❌ Error messages
+Set a strong `WEBHOOK_SECRET` and send it as:
 
-### Telegram Alerts
-Receive notifications for:
-- Successful buys
-- Successful sells
-- Error conditions
+```http
+Authorization: Bearer your-secret
+```
 
-## Disclaimer
+POST JSON to `/webhook/helius`. Missing configuration disables ingress. Unauthorized requests are rejected. Valid events are normalized and durably queued for the worker; a `202` response means queued, not bought. Caller metadata is not accepted as chain-verification evidence, and caller URIs are never fetched.
 
-⚠️ **Trading cryptocurrencies involves significant risk. This bot is for educational purposes only.**
+## Live-mode restrictions
 
-- Never invest more than you can afford to lose
-- Test with small amounts first
-- Monitor the bot regularly
-- Be aware of market volatility and potential losses
+Live mode requires **both** `TRADING_MODE=live` and `ENABLE_LIVE_TRADING=true`, a valid `PRIVATE_KEY`, and explicitly reviewed `ALLOWED_PROGRAM_IDS`. Do not copy arbitrary program IDs into that allowlist. A live gate is not a recommendation to trade.
 
-## Troubleshooting
+The live path validates transaction intent and simulation, records the signature before broadcasting, waits for confirmation, and uses actual transaction metadata for quantities and costs. Uncertain submissions remain unresolved rather than triggering blind repeat purchases.
 
-### Common Issues
+Eligibility currently supports verified standard SPL mints and indexed SOL-quoted pairs. Token-2022 extensions and routes the local validator cannot inspect are rejected. Newly launched tokens lacking a supported live price/liquidity path are skipped. This conservative scope is intentional; it is not a complete Pump.fun bonding-curve SDK.
 
-1. **"PRIVATE_KEY not found"**
-   - Check your `.env` file
-   - Ensure the private key is in base58 format
+The validator currently rejects mutable non-token pool state and account-creation/closure instructions. Many normal live PumpPortal routes consequently remain unsupported. Treat this release as a corrected paper-trading foundation; extend and test protocol-specific validation before funded use.
 
-2. **"WebSocket connection failed"**
-   - Check your internet connection
-   - The bot will automatically reconnect
+Use a dedicated wallet. Do not manually transfer holdings or change the wallet while the worker is running. Restart checks can mark mismatched holdings as unresolved. A full-balance sell is intended to sell all holdings of that mint in the dedicated wallet.
 
-3. **"Transaction failed"**
-   - Ensure you have sufficient SOL
-   - Check RPC endpoint connectivity
+## Deployment
 
-4. **"Token not found on PumpFun"**
-   - Some tokens may not be immediately available
-   - The bot will skip unavailable tokens
-
-### Performance Tips
-
-- Use a reliable RPC endpoint for better transaction success
-- Monitor gas fees and adjust trading amounts accordingly
-- Consider using a dedicated wallet for bot trading
-
-## Support
-
-For issues or questions:
-1. Check the logs for error messages
-2. Verify your environment configuration
-3. Test with small amounts first
-
-## License
-
-This project is for educational purposes. Use at your own risk.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for separate web/worker processes and persistent-volume requirements. Never start a bot in every Gunicorn worker. Keep production debug mode disabled.
