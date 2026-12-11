@@ -45,13 +45,13 @@ A repository Actions secret is separate from Railway service variables. The CLI 
 
 ### Deployment behavior
 
-After the workflow repair is merged into `master`, both Python test jobs must pass before the deploy job starts. Deployment targets the existing service `memecoin-bot`:
+After the workflow repair is merged into `master`, both Python test jobs must pass before the deploy job starts. Deployment targets the verified existing service `web` in project `exquisite-tenderness`, environment `production`, by its stable service ID:
 
 ```bash
-railway up --service memecoin-bot --ci
+railway up --service f3114a8b-37ac-4d16-8838-7efd2bf22a5e --ci
 ```
 
-The project token selects the project and environment, so interactive `railway login` or `railway link` is unnecessary. Confirm the selected environment contains a service named `memecoin-bot`; change the workflow's service argument if the actual service name differs.
+The project token selects the project and environment, so interactive `railway login` or `railway link` is unnecessary. The verified project ID is `5487275e-6a18-40d5-a097-b4e16bf2b623` and the production environment ID is `addaa4c0-8d1d-4e22-ac44-cf004577e6af`. Create the token for this environment. The previous service name `memecoin-bot` did not match the existing service; using its ID avoids name mismatches.
 
 The deploy job fails with an explicit error if `RAILWAY_TOKEN` is empty. Deploy jobs are serialized, and an in-progress deployment is not canceled by a newer push. GitHub can replace pending runs and does not guarantee deployment order; this is not a first-in-first-out queue. Each deploy job has a 20-minute timeout.
 
@@ -64,7 +64,8 @@ Keep `TRADING_MODE=paper` and `ENABLE_LIVE_TRADING=false` in the Railway service
 - **`railway: command not found`:** confirm the workflow installs `@railway/cli`, not `railway`, and that its version check succeeds.
 - **Missing `RAILWAY_TOKEN`:** create the repository Actions secret with exactly that name. The deploy job has no GitHub environment binding, so an environment-only GitHub secret is not available to it.
 - **Authentication rejected:** replace the Actions secret with a valid Railway project token for the intended project environment. A secret's presence alone does not validate the credential.
-- **Service not found:** confirm the token's environment contains `memecoin-bot`.
+- **Service not found:** confirm the token targets the verified production environment and service ID above.
+- **Trial expired:** Railway showed an expired trial and an offline service on December 11, 2026. An active Railway plan is required to resume deployment; fixing the workflow and saving the token does not remove this billing restriction. No plan purchase is included in this repair.
 - **Build passes but startup fails:** inspect Railway runtime logs, required service variables, start command, and persistent volume paths.
 
 ## Docker
