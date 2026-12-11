@@ -1,182 +1,73 @@
-# ⚙️ Configuration Guide
+# Configuration
 
-This guide will help you set up all the required environment variables for your memecoin bot.
+Copy `.env.example` to `.env`. The settings loader reads only this repository's `.env`; it does not search unrelated parent directories. Environment variables override `config.json`.
 
-## 🔧 Required Environment Variables
+## Paper defaults
 
-### 1. Flask Configuration
 ```env
-SECRET_KEY=your-super-secret-key-change-this
-FLASK_DEBUG=False
+TRADING_MODE=paper
+ENABLE_LIVE_TRADING=false
+RPC_URL=https://api.mainnet-beta.solana.com
+STATE_DB_PATH=db/positions.sqlite3
+WEBHOOK_QUEUE_PATH=db/webhook_events.sqlite3
+PORT=8080
 ```
 
-**How to generate SECRET_KEY:**
-```python
-import secrets
-print(secrets.token_hex(32))
-```
+Paper mode needs no private key. It still needs network access when observing real chain/market data. Unit tests do not use that network.
 
-### 2. Telegram Bot Configuration
+## Trading and timing settings
+
+| JSON field | Environment override | Default | Units |
+|---|---|---|---|
+| `buy_amount_sol` | `BUY_AMOUNT_SOL` | `0.01` | SOL per purchase |
+| `max_trade_sol` | `MAX_TRADE_SOL` | `0.02` | SOL trade ceiling |
+| `max_total_exposure_sol` | `MAX_TOTAL_EXPOSURE_SOL` | `0.1` | Open cost/reserved exposure in SOL |
+| `max_open_positions` | `MAX_OPEN_POSITIONS` | `5` | Positions |
+| `max_daily_loss_sol` | `MAX_DAILY_LOSS_SOL` | `0.05` | Realized UTC-day net loss in SOL |
+| `slippage_pct` | `SLIPPAGE_PCT` | `1.0` | Percent, not a fraction |
+| `priority_fee_sol` | `PRIORITY_FEE_SOL` | `0.00005` | SOL |
+| `max_fee_sol` | `MAX_FEE_SOL` | `0.001` | Fee/bounded allowance in SOL |
+| `take_profit_pct` | `TAKE_PROFIT_PCT` | `1.0` | Fraction; `1.0` is a 100% gain |
+| `stop_loss_pct` | `STOP_LOSS_PCT` | `0.3` | Fraction; `0.3` is a 30% loss |
+| `trailing_stop_pct` | `TRAILING_STOP_PCT` | `0.2` | Fraction below peak |
+| `max_hold_seconds` | `MAX_HOLD_SECONDS` | `86400` | Seconds |
+| `monitor_interval` | `MONITOR_INTERVAL` | `1.0` | Seconds; scheduling cadence, not guaranteed latency |
+| `quote_max_age` | `QUOTE_MAX_AGE` | `1.0` | Maximum local observation age in seconds |
+| `http_timeout` | `HTTP_TIMEOUT` | `5.0` | Seconds |
+| `confirmation_timeout` | `CONFIRMATION_TIMEOUT` | `30.0` | Seconds before unresolved handling |
+| `confirmation_poll_interval` | `CONFIRMATION_POLL_INTERVAL` | `0.5` | Seconds |
+| `min_liquidity` | `MIN_LIQUIDITY` | `1.0` | Indexed quote-side SOL liquidity |
+| `max_holder_pct` | `MAX_HOLDER_PCT` | `20.0` | Maximum non-excluded largest-account percent |
+| `max_supply` | `MAX_SUPPLY` | `1000000000` | Human token units |
+| `event_max_age` | `EVENT_MAX_AGE` | `30.0` | Event receipt age in seconds |
+
+Non-finite/negative numeric values and invalid ranges are rejected. Position limits are integers. The old `max_slippage` JSON key is accepted as an alias if `slippage_pct` is absent; it is interpreted in percent.
+
+## Optional integrations
+
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` enable synchronous validated alert delivery. Without both, alerts are disabled. Set `WEBHOOK_SECRET` to enable authenticated durable ingress. Send it in `Authorization: Bearer ...` and never commit the real value.
+
+`PUMPPORTAL_WS_URL` overrides the default `wss://pumpportal.fun/api/data` feed. Keep API credentials in environment configuration rather than source. Only token-creation subscriptions are requested by this implementation; it does not automatically enable metered trade streams.
+
+## Live gate
+
+Do not enable a funded wallet merely to check that the program starts. Read [FIXES.md](FIXES.md) and test the exact supported transaction route first.
+
+Live operation requires all of:
+
 ```env
-TELEGRAM_BOT_TOKEN=your-telegram-bot-token
-TELEGRAM_CHAT_ID=your-chat-id
+TRADING_MODE=live
+ENABLE_LIVE_TRADING=true
+PRIVATE_KEY=your-base58-private-key
+ALLOWED_PROGRAM_IDS=reviewed-program-id,another-reviewed-program-id
 ```
 
-**How to get Telegram Bot Token:**
-1. Message @BotFather on Telegram
-2. Send `/newbot`
-3. Follow instructions to create your bot
-4. Copy the token provided
+`PRIVATE_KEY` and allowlisted program IDs must parse correctly. The live adapter additionally validates intent and simulation; enabling the gate does not permit arbitrary returned transactions. Unsupported token-program extensions, lookup-table routes, or unavailable verification evidence fail closed.
 
-**How to get Chat ID:**
-1. Message @userinfobot on Telegram
-2. Copy your chat ID from the response
+Old documentation keys such as `SOLANA_PRIVATE_KEY`, `SOLANA_RPC_URL`, `TRADE_AMOUNT`, and `PUMPFUN_SECRET` are not the new settings contract. Use `PRIVATE_KEY`, `RPC_URL`, and `BUY_AMOUNT_SOL` instead. No automatic sniper/MEV protection is implied by obsolete flags.
 
-### 3. Solana Configuration
-```env
-SOLANA_PRIVATE_KEY=your-base58-private-key-here
-SOLANA_RPC_URL=https://api.mainnet-beta.solana.com
-```
+## Paths and recovery
 
-**How to get Private Key:**
-1. Export from your wallet (Phantom, Solflare, etc.)
-2. Ensure it's in base58 format
-3. **⚠️ Never share this key!**
+Set `STATE_DB_PATH` and `WEBHOOK_QUEUE_PATH` to a persistent writable volume in production. Relative paths resolve from the repository root, not the current working directory. Positions and unresolved signatures must survive restarts. Do not delete them to bypass a guard.
 
-### 4. Bot Trading Configuration
-```env
-MIN_LIQUIDITY=1000
-MAX_SLIPPAGE=0.05
-TRADE_AMOUNT=0.01
-```
-
-- `MIN_LIQUIDITY`: Minimum liquidity in SOL for safe trading
-- `MAX_SLIPPAGE`: Maximum slippage tolerance (0.05 = 5%)
-- `TRADE_AMOUNT`: Amount of SOL to trade per token
-
-### 5. PumpFun API (Optional)
-```env
-PUMPFUN_API_KEY=your-api-key
-PUMPFUN_SECRET=your-secret
-```
-
-## 🚀 Quick Setup
-
-### For Local Development:
-1. Create a `.env` file in the project root
-2. Copy the variables above and fill in your values
-3. Run `python test_deployment.py` to verify
-
-### For Hosting Platforms:
-
-#### Railway/Heroku:
-1. Go to your app dashboard
-2. Find "Environment Variables" section
-3. Add each variable with its value
-
-#### Hostinger:
-1. In your hosting control panel
-2. Find "Environment Variables" or "PHP Variables"
-3. Add each variable
-
-## 🔒 Security Best Practices
-
-1. **Never commit sensitive data to Git**
-   - Keep `.env` file in `.gitignore`
-   - Use hosting platform's secure environment storage
-
-2. **Use strong SECRET_KEY**
-   - Generate a random 32-byte hex string
-   - Change it for each deployment
-
-3. **Secure your private key**
-   - Use a dedicated wallet for bot trading
-   - Never share or expose your private key
-   - Consider using hardware wallets for large amounts
-
-## 📊 Configuration Examples
-
-### Minimal Configuration (Local Testing)
-```env
-SECRET_KEY=test-secret-key-change-in-production
-TELEGRAM_BOT_TOKEN=1234567890:ABCdefGHIjklMNOpqrsTUVwxyz
-TELEGRAM_CHAT_ID=123456789
-SOLANA_PRIVATE_KEY=your-base58-private-key
-SOLANA_RPC_URL=https://api.mainnet-beta.solana.com
-```
-
-### Production Configuration
-```env
-SECRET_KEY=your-32-byte-hex-secret-key-generated-securely
-FLASK_DEBUG=False
-TELEGRAM_BOT_TOKEN=your-telegram-bot-token
-TELEGRAM_CHAT_ID=your-chat-id
-SOLANA_PRIVATE_KEY=your-base58-private-key
-SOLANA_RPC_URL=https://your-custom-rpc-endpoint.com
-MIN_LIQUIDITY=2000
-MAX_SLIPPAGE=0.03
-TRADE_AMOUNT=0.005
-PUMPFUN_API_KEY=your-api-key
-PUMPFUN_SECRET=your-secret
-```
-
-## 🧪 Testing Your Configuration
-
-Run the test script to verify your setup:
-
-```bash
-python test_deployment.py
-```
-
-This will check:
-- ✅ All required modules can be imported
-- ✅ Environment variables are set
-- ✅ Required directories exist
-- ✅ Web server can start
-
-## 🔧 Troubleshooting
-
-### Common Issues:
-
-1. **"Missing environment variables"**
-   - Check that all required variables are set
-   - Verify variable names are correct (case-sensitive)
-
-2. **"Invalid private key"**
-   - Ensure the key is in base58 format
-   - Check for extra spaces or characters
-
-3. **"Telegram bot not responding"**
-   - Verify bot token is correct
-   - Check that chat ID is correct
-   - Ensure bot is not blocked
-
-4. **"RPC connection failed"**
-   - Check your internet connection
-   - Try a different RPC endpoint
-   - Verify the URL format
-
-## 📈 Performance Optimization
-
-### RPC Endpoints:
-- **Free**: `https://api.mainnet-beta.solana.com`
-- **Better**: Use a custom RPC provider (Alchemy, QuickNode, etc.)
-- **Best**: Dedicated RPC endpoint for faster transactions
-
-### Trading Parameters:
-- Start with small amounts (`TRADE_AMOUNT=0.01`)
-- Use conservative slippage (`MAX_SLIPPAGE=0.05`)
-- Set reasonable liquidity minimums (`MIN_LIQUIDITY=1000`)
-
-## 🎯 Next Steps
-
-After configuring:
-
-1. **Test locally** with `python test_deployment.py`
-2. **Deploy to hosting** following [DEPLOYMENT.md](DEPLOYMENT.md)
-3. **Monitor the dashboard** for trading activity
-4. **Adjust parameters** based on performance
-
----
-
-**Happy Trading! 🚀📈**
+`LOG_PATH` controls the dashboard's log directory. No source-controlled historical database is treated as evidence of current wallet holdings. Changing wallets while open positions exist requires manual reconciliation.

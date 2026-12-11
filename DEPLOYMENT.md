@@ -1,235 +1,57 @@
-# 🚀 Memecoin Bot Deployment Guide
+# Deployment
 
-This guide will help you deploy your memecoin bot to live hosting services like Hostinger, Heroku, Railway, or any other Python hosting platform.
+Keep paper trading enabled while validating a deployment. This repair does not deploy a service or enable real trading.
 
-## 📋 Prerequisites
+## Local supervised processes
 
-1. **Python 3.11+** installed on your hosting platform
-2. **Git** for version control
-3. **Environment variables** configured (see Configuration section)
-
-## 🏗️ Deployment Options
-
-### Option 1: Hostinger (Shared Hosting)
-
-1. **Upload Files**
-   - Upload all project files to your Hostinger hosting directory
-   - Ensure `wsgi.py` is in the root directory
-
-2. **Configure Python**
-   - In Hostinger control panel, set Python version to 3.11
-   - Set the entry point to `wsgi.py`
-
-3. **Install Dependencies**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-4. **Set Environment Variables**
-   - Add your configuration in Hostinger's environment variables section
-   - See Configuration section below
-
-### Option 2: Railway (Recommended)
-
-1. **Connect Repository**
-   - Connect your GitHub repository to Railway
-   - Railway will automatically detect the Python app
-
-2. **Configure Environment Variables**
-   - Add all required environment variables in Railway dashboard
-
-3. **Deploy**
-   - Railway will automatically deploy using the `Procfile`
-
-### Option 3: Heroku
-
-1. **Install Heroku CLI**
-   ```bash
-   npm install -g heroku
-   ```
-
-2. **Login and Create App**
-   ```bash
-   heroku login
-   heroku create your-memecoin-bot
-   ```
-
-3. **Set Environment Variables**
-   ```bash
-   heroku config:set SECRET_KEY=your-secret-key
-   heroku config:set TELEGRAM_BOT_TOKEN=your-bot-token
-   # Add all other required variables
-   ```
-
-4. **Deploy**
-   ```bash
-   git push heroku main
-   ```
-
-## ⚙️ Configuration
-
-### Required Environment Variables
-
-Create a `.env` file or set these in your hosting platform:
-
-```env
-# Flask Configuration
-SECRET_KEY=your-super-secret-key-change-this
-FLASK_DEBUG=False
-
-# Telegram Bot
-TELEGRAM_BOT_TOKEN=your-telegram-bot-token
-TELEGRAM_CHAT_ID=your-chat-id
-
-# Solana Configuration
-SOLANA_PRIVATE_KEY=your-private-key
-SOLANA_RPC_URL=https://api.mainnet-beta.solana.com
-
-# Bot Configuration
-MIN_LIQUIDITY=1000
-MAX_SLIPPAGE=0.05
-TRADE_AMOUNT=0.01
-
-# PumpFun API
-PUMPFUN_API_KEY=your-api-key
-PUMPFUN_SECRET=your-secret
+```bash
+python deploy.py
 ```
 
-### Optional Environment Variables
+This starts the worker and the web server as separate supervised processes. `PORT` controls the web port. Production debug mode is disabled. A failing child must stop the combined process rather than leave a healthy-looking web server hiding a dead worker.
 
-```env
-# Database
-DATABASE_URL=sqlite:///trades.db
+To run separately:
 
-# Logging
-LOG_LEVEL=INFO
-
-# Web Dashboard
-PORT=8080
+```bash
+python run.py
+python -m gunicorn wsgi:app --bind 0.0.0.0:8080 --workers 2 --timeout 120
 ```
 
-## 🚀 Quick Deployment Steps
+The Gunicorn app is web-only. Do not import/start a trading worker in the web app or repeat it for each Gunicorn process.
 
-### For Hostinger:
+## Procfile platforms
 
-1. **Upload Files**
-   ```bash
-   # Upload all files to your hosting directory
-   # Ensure wsgi.py is in the root
-   ```
+The Procfile defines a web process and a worker process. Explicitly enable one worker service; enabling only the web process starts no trading engine.
 
-2. **Set Python Entry Point**
-   - In Hostinger control panel, set entry point to: `wsgi.py`
+On Railway or similar platforms, use `python deploy.py` for one combined service, or configure two services with the commands above. Give the worker and web ingress access to the same durable state volume if using the SQLite webhook queue. Two isolated service filesystems cannot share that queue automatically.
 
-3. **Install Dependencies**
-   ```bash
-   pip install -r requirements.txt
-   ```
+If your platform cannot share a writable volume between services, use the combined process model on one volume or replace SQLite ingress with an external durable queue. Do not assume that container-local databases are persistent.
 
-4. **Configure Environment**
-   - Add environment variables in Hostinger dashboard
+## Docker
 
-### For Railway/Heroku:
+```bash
+docker build -t memecoin-detector .
+docker run --rm --env-file .env -p 8080:8080 \
+  -v "$PWD/bot-state:/app/state" \
+  -e STATE_DB_PATH=/app/state/positions.sqlite3 \
+  -e WEBHOOK_QUEUE_PATH=/app/state/webhook_events.sqlite3 \
+  memecoin-detector
+```
 
-1. **Push to Git**
-   ```bash
-   git add .
-   git commit -m "Deploy memecoin bot"
-   git push origin main
-   ```
+The image uses the supervised combined entrypoint. `.env`, historical databases, and local runtime files are excluded from the build context. Supply secrets as environment variables or a secrets manager.
 
-2. **Connect to Platform**
-   - Connect your repository to Railway/Heroku
+## Settings
 
-3. **Set Environment Variables**
-   - Add all required variables in platform dashboard
+Start with the `.env.example` template. Paper mode needs no wallet key. An RPC URL and accessible public price/feed services are needed to observe real market data.
 
-## 🌐 Accessing Your Dashboard
+Use a strong `WEBHOOK_SECRET` only when enabling ingress. Keep RPC credentials, Telegram tokens, and private keys out of logs, images, Git, and downloadable archives.
 
-Once deployed, you can access your dashboard at:
+For a later separately reviewed live setup, both `TRADING_MODE=live` and `ENABLE_LIVE_TRADING=true` are required. A valid key and reviewed program allowlist are also required, and unsupported transaction routes still fail closed.
 
-- **Hostinger**: `https://yourdomain.com`
-- **Railway**: `https://your-app-name.railway.app`
-- **Heroku**: `https://your-app-name.herokuapp.com`
+## Readiness and recovery
 
-## 📊 Dashboard Features
+The dashboard `/health` is a web-liveness endpoint. Do not use it alone to infer the worker is connected or trading. Watch the worker process, logs/heartbeat, queue backlog, and unresolved positions.
 
-The web dashboard provides:
+Retain state through restart. The worker reloads positions, reconciles submitted signatures, and checks live wallet holdings. Do not delete state during unresolved submissions or to bypass a duplicate-purchase guard.
 
-- **Real-time trading data**
-- **MEV alerts and flags**
-- **Bot status monitoring**
-- **Profit/Loss tracking**
-- **Active token monitoring**
-
-## 🔧 Troubleshooting
-
-### Common Issues:
-
-1. **Import Errors**
-   - Ensure all dependencies are installed
-   - Check Python version compatibility
-
-2. **Environment Variables**
-   - Verify all required variables are set
-   - Check for typos in variable names
-
-3. **Database Issues**
-   - Ensure database files are writable
-   - Check file permissions
-
-4. **WebSocket Connection**
-   - Some hosting providers block WebSocket connections
-   - The bot will automatically fall back to polling mode
-
-### Logs and Debugging:
-
-- Check hosting platform logs for errors
-- Use the `/health` endpoint to verify the app is running
-- Monitor the dashboard for real-time status
-
-## 🔒 Security Considerations
-
-1. **Environment Variables**
-   - Never commit sensitive data to Git
-   - Use hosting platform's secure environment variable storage
-
-2. **Private Keys**
-   - Store private keys securely
-   - Use environment variables for all sensitive data
-
-3. **Access Control**
-   - Consider adding authentication to the dashboard
-   - Use HTTPS in production
-
-## 📈 Monitoring
-
-The dashboard automatically updates every 5 seconds and shows:
-
-- **Bot Status**: Running/Error/Connecting
-- **Total Trades**: Number of completed trades
-- **MEV Flags**: Number of suspicious activities detected
-- **Active Tokens**: Currently monitored tokens
-- **P&L**: Profit and Loss tracking
-
-## 🆘 Support
-
-If you encounter issues:
-
-1. Check the hosting platform logs
-2. Verify all environment variables are set
-3. Test locally first with `python deploy.py`
-4. Ensure all dependencies are compatible
-
-## 🎯 Next Steps
-
-After successful deployment:
-
-1. **Monitor the dashboard** for trading activity
-2. **Configure Telegram alerts** for notifications
-3. **Adjust trading parameters** based on performance
-4. **Set up monitoring** for 24/7 operation
-
----
-
-**Happy Trading! 🚀📈**
+Legacy `db/trades.db` records are dashboard snapshots, not a reconstruction of wallet balances or pending transactions. They are not automatically migrated into funded positions.

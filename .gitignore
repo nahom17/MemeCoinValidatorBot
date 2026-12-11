@@ -158,3 +158,14 @@ cython_debug/
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
+
+# Bot runtime state and local secrets
+.env.*
+!.env.example
+db/*.sqlite3*
+db/*.worker.lock
+db/*.heartbeat.json
+*.heartbeat.json
+*.worker.lock
+logs/*.jsonl
+logs/*.log
