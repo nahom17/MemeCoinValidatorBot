@@ -920,30 +920,33 @@ def test_import_build_and_sign_are_independent_of_settings_env_rpc_and_database(
     class ForbiddenEnvironment(dict):
         __getitem__ = get = __iter__ = __contains__ = forbidden
 
-    monkeypatch.setattr(config, "get_settings", forbidden)
-    monkeypatch.setattr(os, "getenv", forbidden)
-    monkeypatch.setattr(os, "environ", ForbiddenEnvironment())
-    monkeypatch.setattr(sqlite3, "connect", forbidden)
-    monkeypatch.setattr(requests.sessions.Session, "request", forbidden)
-    monkeypatch.setattr(socket.socket, "connect", forbidden)
-    monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
-    monkeypatch.setattr(Client, "__init__", forbidden)
-    monkeypatch.setattr(builtins, "open", forbidden)
-    monkeypatch.setattr(builtins, "__import__", guarded_import)
-    spec.loader.exec_module(module)
-    local_request = module.PumpSwapBuildRequest(
-        metadata=build_request.metadata,
-        user_public_key=build_request.user_public_key,
-        intent=module.SwapIntent("buy", build_request.intent.mint, SOL_INPUT, 42),
-        recent_blockhash=build_request.recent_blockhash,
-        last_valid_block_height=build_request.last_valid_block_height,
-        limits=module.BuildLimits(20_000_000, 1_000_000_000, 0),
-    )
-    module.build_swap_instruction(local_request)
-    built = module.build_unsigned_pumpswap_transaction(local_request)
-    signed = module.sign_pumpswap_transaction(
-        built, wallet, expected_request=replace(local_request)
-    )
+    # Restore process-global guards before pytest's verbose/colored reporter runs.
+    # A fixture-wide replacement of os.environ also blocks pytest's own reads.
+    with monkeypatch.context() as guard:
+        guard.setattr(config, "get_settings", forbidden)
+        guard.setattr(os, "getenv", forbidden)
+        guard.setattr(os, "environ", ForbiddenEnvironment())
+        guard.setattr(sqlite3, "connect", forbidden)
+        guard.setattr(requests.sessions.Session, "request", forbidden)
+        guard.setattr(socket.socket, "connect", forbidden)
+        guard.setattr(socket.socket, "connect_ex", forbidden)
+        guard.setattr(Client, "__init__", forbidden)
+        guard.setattr(builtins, "open", forbidden)
+        guard.setattr(builtins, "__import__", guarded_import)
+        spec.loader.exec_module(module)
+        local_request = module.PumpSwapBuildRequest(
+            metadata=build_request.metadata,
+            user_public_key=build_request.user_public_key,
+            intent=module.SwapIntent("buy", build_request.intent.mint, SOL_INPUT, 42),
+            recent_blockhash=build_request.recent_blockhash,
+            last_valid_block_height=build_request.last_valid_block_height,
+            limits=module.BuildLimits(20_000_000, 1_000_000_000, 0),
+        )
+        module.build_swap_instruction(local_request)
+        built = module.build_unsigned_pumpswap_transaction(local_request)
+        signed = module.sign_pumpswap_transaction(
+            built, wallet, expected_request=replace(local_request)
+        )
     assert VersionedTransaction.from_bytes(
         signed.transaction_bytes
     ).verify_with_results() == [True]
