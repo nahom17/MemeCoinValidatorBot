@@ -25,7 +25,8 @@ def offline_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(scanner.websocket, "WebSocketApp", forbidden)
     monkeypatch.setattr(deploy.subprocess, "Popen", forbidden)
-    monkeypatch.setattr(deploy.os, "killpg", forbidden)
+    # Windows has no killpg; still install the offline guard on every platform.
+    monkeypatch.setattr(deploy.os, "killpg", forbidden, raising=False)
     settings = SimpleNamespace(
         mode="paper", state_path=tmp_path / "positions.sqlite3",
         websocket_url="wss://offline.invalid/api/data",
@@ -43,6 +44,13 @@ def offline_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "POLL_INTERVAL", 0.005)
     monkeypatch.setattr(deploy, "POLL_INTERVAL", 0.005)
     return SimpleNamespace(settings=settings, config=config, scheduler=scheduler)
+
+
+def test_offline_fixture_handles_missing_killpg(monkeypatch, tmp_path):
+    monkeypatch.delattr(deploy.os, "killpg")
+    offline_environment.__wrapped__(monkeypatch, tmp_path)
+    with pytest.raises(AssertionError, match="service launch is forbidden"):
+        deploy.os.killpg(100001, signal.SIGTERM)
 
 
 def install_socket(monkeypatch, script):
@@ -580,11 +588,10 @@ def test_shutdown_timeout_is_failure_and_retains_singleton_lock(monkeypatch, off
     finally:
         release.set()
         assert finished.wait(1)
+        # Closing the handle releases both POSIX flock and Windows byte locks.
         # Test-only cleanup after the ignored-stop thread has actually finished.
-        import fcntl
         while len(runtime._RETAINED_LOCKS) > retained_before:
             handle = runtime._RETAINED_LOCKS.pop()
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
             handle.close()
 
 
@@ -626,7 +633,7 @@ def test_deploy_separates_worker_from_web_and_honors_port(monkeypatch):
     assert web[0][web[0].index("--workers") + 1] == "3"
     assert Path(worker[0][1]).name == "run.py"
     assert len(worker[0]) == 2
-    assert all(item[1]["start_new_session"] for item in launched)
+    assert all(item[1]["start_new_session"] == (deploy.os.name == "posix") for item in launched)
     assert len(signaled) == 2
     assert all(item[2].waits for item in launched)
 
@@ -670,6 +677,12 @@ def test_deploy_startup_failure_stops_existing_child(monkeypatch, caplog):
 
 def test_deploy_kills_a_child_that_ignores_shutdown(monkeypatch):
     signals = []
+    # This is a mocked POSIX deployment test, not a real Windows process launch.
+    # Use a sentinel without adding SIGKILL to the host's global signal module.
+    kill_signal = object()
+    monkeypatch.setattr(deploy, "signal", SimpleNamespace(
+        SIGTERM=signal.SIGTERM, SIGKILL=kill_signal,
+    ))
 
     class UnresponsiveProcess(FakeProcess):
         def wait(self, timeout):
@@ -680,8 +693,8 @@ def test_deploy_kills_a_child_that_ignores_shutdown(monkeypatch):
 
     process = UnresponsiveProcess(100001)
     monkeypatch.setattr(deploy, "_signal_child", lambda child, sig: signals.append(sig))
-    deploy._stop_children([("worker", process)])
-    assert signals == [signal.SIGTERM, signal.SIGKILL]
+    assert deploy._stop_children([("worker", process)]) is False
+    assert signals == [signal.SIGTERM, kill_signal]
     assert len(process.waits) == 2
 
 

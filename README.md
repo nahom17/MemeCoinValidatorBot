@@ -29,7 +29,7 @@ TRADING_MODE=paper
 ENABLE_LIVE_TRADING=false
 ```
 
-Run the combined supervised worker and web server:
+On Linux, macOS, or WSL, run the combined supervised worker and web server:
 
 ```bash
 python deploy.py
@@ -40,6 +40,24 @@ Or run only the worker:
 ```bash
 python run.py
 ```
+
+On native Windows, `deploy.py` is not a supported startup command because Gunicorn requires POSIX. Activate the same virtual environment in two terminals opened in the repository folder. Run the worker in the first:
+
+```powershell
+$env:TRADING_MODE = "paper"
+$env:ENABLE_LIVE_TRADING = "false"
+python run.py
+```
+
+Run the local dashboard in the second:
+
+```powershell
+$env:TRADING_MODE = "paper"
+$env:ENABLE_LIVE_TRADING = "false"
+python -m flask --app wsgi:app run --host 127.0.0.1 --port 8080 --no-reload --no-debugger
+```
+
+The Flask development server is for local testing only. Press Ctrl+C in each terminal to stop it and the worker. Offline tests can run before startup or in a third activated terminal with `python -m pytest tests/ -q -W error`; they do not use the running worker's database.
 
 The dashboard is available at `http://localhost:8080` when the web server is running. Set `PORT` to change its port. `/health` reports web-process health; it must not be interpreted as proof of a connected feed or a confirmed trade.
 
